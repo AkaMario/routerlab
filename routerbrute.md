@@ -72,6 +72,16 @@ uno. Si el form usa nombres raros, se indican con `--user-field` y
 La herramienta **autodetecta los campos**: busca el campo `password`/`clave`/
 `pwd` para la contraseña y `user`/`login`/`cuenta`/`email` para el usuario.
 
+### Campos que completa el JavaScript del panel
+
+Algunos ONT (Skyworth de Claro) traen inputs ocultos `Password1`/`Password2`
+vacíos antes del input real `Password`, y un `token` que su JavaScript copia de
+la cookie `TOKEN` justo antes de enviar. La herramienta elige el campo
+`type=password` visible y, si están vacíos, copia la contraseña en los campos
+ocultos `PasswordN` y rellena `token` (o `csrf`/`_token`) con la cookie
+homónima de la sesión. Sin esto el POST llega con `Password` y `token` vacíos y
+el panel rechaza incluso credenciales correctas.
+
 ### Redirecciones JavaScript
 
 Muchos ONT no redirigen con HTTP 302 sino con JavaScript
@@ -156,6 +166,90 @@ Usuarios derivados globales: `Wifi@{MAC6}`, `wifi@{MAC6}`, `WIFI@{MAC6}`,
 `--isp auto` detecta el operador y usa su perfil; si no puede, cae a `all`.
 También se admite lista: `--isp claro,tigo`.
 
+### 4.6 Flujo automático (`--auto`)
+
+Un solo comando hace todo el encadenado:
+
+1. **MAC del router** por esta prioridad:
+   1. `--mac` explícito (12 hex o últimos 6).
+   2. MAC visible en el HTML/cabeceras del panel (`aa:bb:cc:dd:ee:ff`).
+   3. Sufijo hexadecimal del `--ssid` (p.ej. `Claro-22B6D3` → `22B6D3`).
+   4. Tabla de vecinos/ARP del sistema para la IP del panel
+      (`ip neigh show <ip>`, `arp -n <ip>`, `/proc/net/arp`).
+2. **Normaliza** la MAC a sus últimos 6 hex en mayúsculas (quita `:`/`-`).
+3. **Identifica** operador y fabricante con las huellas del panel
+   (equivalente a `--detect` + `--isp auto`).
+4. **Prueba primero** los pares derivados de la MAC:
+   `usuario_templates[0]` × `pass_templates[0]` del perfil del operador.
+   En Claro: `Wifi@<MAC6>` / `W1f1s3t.<MAC4>` (p.ej. MAC `...:22:b6:d3` →
+   `Wifi@22B6D3` / `W1f1s3t.B6D3`).
+   Después prueba variantes del último dígito hexadecimal de la MAC
+   (±1, ±2, ±3), porque en algunos ONT la MAC de la tabla ARP (p.ej.
+   `...B6D1`) no es la misma que usa el operador para derivar la clave
+   (p.ej. `...B6D2`). Luego sigue con el diccionario normal.
+
+```bash
+# flujo completo (equivalente a MAC auto + operador auto + ataque)
+python3 routerbrute.py -u https://192.168.40.1/cgi-bin/index2.asp --auto \
+    --threads 2 --delay 0.3 --stop-on-lockout
+
+# ver qué MAC detectó y qué pares derivados probaría (sin atacar)
+python3 routerbrute.py -u https://192.168.40.1/ --auto --gen
+
+# solo con SSID, sin red
+python3 routerbrute.py --auto --gen --ssid Claro-22B6D3
+
+# un intento (el primer par derivado) con respuesta cruda
+python3 routerbrute.py -u https://192.168.40.1/ --auto --dry-run --verbose
+```
+
+`--auto` implica `--isp auto` salvo que se indique `--isp` explícitamente.
+Si pasa `--auto` y `--mac`/`--ssid` a la vez, se respeta `--mac`; el SSID con
+sufijo hex se usa si no hay `--mac` ni MAC en el panel.
+
+### 4.7 Probar solo las derivadas de la MAC (`--derive`)
+
+`--derive` (alias `--only-derived`) ejecuta la misma identificación de MAC y
+operador que `--auto`, pero **limita el ataque a las credenciales derivadas de
+la MAC/SSID** y termina en cuanto agota esos pares (no usa listas fijas de ISP,
+genéricas ni CSV). Es el comando indicado para probar solo lo derivado:
+
+```bash
+# prueba directa de las derivadas (en Claro: ~82 combinaciones)
+python3 routerbrute.py -u https://192.168.40.1/cgi-bin/index2.asp --derive \
+    --threads 2 --delay 0.3 --stop-on-lockout
+
+# con SSID (sin red): Claro-22B6D3 -> prueba Wifi@22B6D3 / W1f1s3t.B6D3 primero
+python3 routerbrute.py --derive --gen --ssid Claro-22B6D3
+
+# un intento del primer par derivado
+python3 routerbrute.py -u https://192.168.40.1/ --derive --dry-run --verbose
+```
+
+Orden de intento: `(usuario_templates[0], pass_templates[0])` del perfil para
+la MAC exacta, luego las variantes ±1..±3 del último dígito hex, y después el
+resto de plantillas derivadas (`Wifi@<MAC6>`, `CPE#<MAC6>`, `W1f1s3t.<MAC4>`,
+`W1f1s3t.<MAC6>`, etc.). Implica `--auto` (y `--isp auto` si no se indica).
+
+Al encontrar credenciales, el comando **avisa y las muestra** de forma explícita
+(además de guardarlas en el JSON), termina con código `0`, emite una campana de
+terminal y, si hay sesión gráfica (`DISPLAY`/`WAYLAND_DISPLAY`), lanza una
+notificación de escritorio con `notify-send`:
+
+```
+==================================================================
+[+] CREDENCIALES VÁLIDAS ENCONTRADAS
+    Usuario    : Wifi@22B6D2
+    Contraseña : W1f1s3t.B6D2
+    URL        : https://192.168.40.1/cgi-bin/index2.asp
+    Guardado en: routerbrute-found.json
+==================================================================
+```
+
+Si no hay credenciales válidas, muestra `[-] sin credenciales válidas en el
+diccionario probado` y sale con código `1`. `--dry-run` también indica
+explícitamente `[+] DRY-RUN: credenciales VÁLIDAS ...` o el fallo.
+
 ---
 
 ## 5. Identificación del operador (`--detect`)
@@ -235,6 +329,8 @@ normales.
 | `--login-url URL` | URL del formulario de login si es distinta de `-u` |
 | `--mode auto\|form\|basic` | Fuerza el tipo de autenticación (por defecto `auto`) |
 | `--detect` | Solo identifica operador/fabricante y sale (no prueba credenciales) |
+| `--auto` | Flujo automático: MAC del router → últimos 6 hex → operador/fabricante → prueba primero `Wifi@<MAC6>` / `W1f1s3t.<MAC4>` (y variantes ±1..±3) |
+| `--derive` / `--only-derived` | Prueba SOLO las credenciales derivadas de la MAC/SSID (plantillas del perfil + variantes ±1..±3) y termina; no recorre listas fijas, genéricas ni CSV. Implica `--auto` |
 | `--user-field NAME` | `name` del campo usuario del formulario |
 | `--pass-field NAME` | `name` del campo contraseña |
 | `--extra-field K=V` | Campo extra para el POST (repetible) |

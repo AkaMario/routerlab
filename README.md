@@ -3,8 +3,6 @@
 Auditoría de credenciales de paneles de administración de routers (CPE/ONT).
 **Solo contra equipos propios o con autorización escrita del titular.**
 
-Proyecto separado del laboratorio de SQLi (`../sqli-lab/`); es autónomo y no
-importa nada de allí.
 
 ## Contenido
 
